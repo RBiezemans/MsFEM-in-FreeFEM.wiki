@@ -1,11 +1,13 @@
 Here we explain how to build an MsFEM routine in FreeFEM with the macros provided by the various include files in [msfem_blocks](https://github.com/RBiezemans/MsFEM-in-FreeFEM/tree/master/msfem_blocks). 
-In particular, we give a detailed explanation of the [main_LIN.edp](https://github.com/RBiezemans/MsFEM-in-FreeFEM/blob/master/main_LIN.edp) routine and its parallel counterpart [main_LIN_MPI.edp](https://github.com/RBiezemans/MsFEM-in-FreeFEM/blob/master/main_LIN_MPI.edp).
+In particular, we give a detailed explanation of the main lines of the [main_LIN.edp] routine and its parallel counterpart [main_LIN_MPI.edp].
 It is assumed that you have some familiarity with FreeFEM scripts and the use of macros in FreeFEM.
-We refer to [this paper](http://doi.org/10.1016/j.jcp.2023.111914) for a precise description of the non-intrusive MsFEM algorithm whose code we discuss below.
+We refer to [this paper](http://doi.org/10.1016/j.jcp.2023.111914) for a succinct description of the non-intrusive MsFEM algorithm whose code we discuss below. 
+Note that in addition to the MsFEM described there, we can also add bubble functions to the MsFEM space.
 
 # MsFEM-lin, sequential
 
 ### Initialization
+
 The initialization of the MsFEM is carried out by including [init.idp] in the FreeFEM script. 
 Before doing so, a number of properties related to the MsFEM routine need to be defined in the `main` file. First, 
 ```
@@ -41,6 +43,7 @@ The other files of the [msfem_blocks](https://github.com/RBiezemans/MsFEM-in-Fre
 
 
 ### Definition of the underlying coarse finite element space
+
 We have to define for each MsFEM variant in which space the solution to the effective problem is to be computed. 
 This is called the underlying P1 space in [this paper](http://doi.org/10.5802/crmeca.178).
 For the MsFEM-lin, the underlying P1 space is the P1 Lagrange finite element space, defined in FreeFEM as follows:
@@ -50,13 +53,14 @@ fespace VH(TH,P1);
 ```
 
 ### Offline stage
+
 There are two options to write the offline stage of the MsFEM routine.
 You can compute the numerical correctors and effective coefficients on each mesh element from scratch and save them. 
 When you are going to use the same numerical correctors again, you can load them from the previous run rather than recomputing them.
 If you are also solving the same global problem (with the same effective coefficients), these are also loaded, and no computations are needed in the offline stage.
 (However, note that the *online* computations related to integrations of the right-hand side of the PDE are also carried out by the macros that define the offline stage.)
 
-The user of the [main_LIN.edp](https://github.com/RBiezemans/MsFEM-in-FreeFEM/blob/master/main_LIN.edp) script can decide which option of the offline stage to use by providing a command-line argument `-o` when launching the FreeFEM script.
+The user of the [main_LIN.edp] script can decide which option of the offline stage to use by providing a command-line argument `-o` when launching the FreeFEM script.
 It can take the (self-explanatory) values `compute` or `load` and defaults to `compute`.
 It is stored in FreeFEM as the string variable `offlineMode` when [init.idp] is loaded.
 
@@ -107,20 +111,49 @@ Gathering the computations of the effective coefficients on the main process is 
 For compatibility reasons, we also need to introduce a reduction step for sequential MsFEM, which is `offlineEffectiveTensorsReduce`. 
 Then the effective coefficients can also be saved externally for later use through the macro `offlineSaveEffectiveTensors`.
 
-When the offline stage can be loaded from earlier computations (that is, when the user has specified `offlineMode=="load"`), the entire offline stage (and computations of the effective right-hand side) are organized by the macro `offlineLoad` from [offline_stage.idp]:
+When the offline stage can be loaded from earlier computations (that is, when the user has specified `offlineMode=="load"`), the entire offline stage (and computations of the effective right-hand side) is organized by the macro `offlineLoad` from [offline_stage.idp]:
 ```
 else if (offlineMode == "load") 
 {
     offlineLoad
 }
 ```
-*To be done:* some words on specific storage locations.
+The numerical correctors and effective coefficients are read from the same directory as where they are stored. 
+A specific directory is automatically associated to each MsFEM variant based on the parameters read by `init.idp`. 
+To see how these are named, I suggest you try to run the code a few times (with different [parameters.txt] and [vffile.idp] files) and see what the output looks like. 
+Note, however, that changing the [pdefile.idp] does not affect the directory names and it may be wise store your results in a separate folder before changing the [pdefile.idp].
 
 ### Online stage
 
+There is one macro in [online_stage.idp] to solve the global problem of the MsFEM once the offline stage is complete. 
+As its arguments we need to provide the FreeFEM objects to which the solution of the problem will be stored.
+This consists of one function in the underlying coarse space `VH` (as defined [above](#definition-of-the-underlying-coarse-finite-element-space)), and one piecewise constant function (thus of type `VH0`) in which the coefficient for the bubble function on each coarse mesh element is stored.
+```
+VH uH=0; // Solution in the coarse space
+VH0 uB=0; // Coefficients of the bubble part
+solveGlobalProblem(uH,uB)
+```
+Now the solution to the effective, global problem is stored in `uH` and `uB`.
+
 ### Post-processing: reconstruction of the multiscale solution and error computation
 
-*To be done:* stress that oversampling, and CR, require the error to be computed element-wise.
+The (oscillatory) solution of the finite element method can be reconstructed using `uH` computed in the [online stage](#online-stage) and the numerical correctors and bubble functions computed in the [offline stage](#offline-stage).
+This is done in the macro `postReconstructionError` in [post_processing.idp], where we use the reconstruction to use the error.
+It is easily executed by:
+```
+postReconstructionError(uH,uB)
+```
+The only two arguments are the two objects containing the solution to the [online stage](#online-stage). 
+Inside the macro, we will look for a file containing the reference solution for the PDE at hand, and launch a FreeFEM computation to compute the reference solution if it is not found.
+
+It is important to note that the reconstructed solution should be built on an element-by-element basis and that any computations on the fine-scale approximation should also be executed element-by-element.
+Indeed, the MsFEM approximation is in general **discontinuous**. 
+(This is the case for the MsFEM-CR and for both the MsFEM-lin and MsFEM-CR with oversampling; only the MsFEM-lin has the merit of yielding a continuous approximation).
+In this case, a global representation of the MsFEM solution cannot be constructed on the global fine mesh `Th` (defined in [init.idp]).
+
+Finally, a macro to write the MsFEM approximation and error results to external files is available as `postWriteResults` in [post_processing.idp] and is also invoked by `postReconstructError`. 
+In view of the above remark on discontinuity, we note that the global representation of the MsFEM approximation (stored in the variable `uHh` in [post_processing.idp] that was in fact declared in `init.idp`) is incorrect on the interfaces of the coarse mesh. 
+In particular, for further post-processing processing, the MsFEM approximation must always be recomputed and processed on an element-by-element basis.
 
 ### Definition of the PDE and MsFEM parameters
 
@@ -161,6 +194,7 @@ testMS | | Variable that determines the type of test functions that are used in 
 
 
 #### [pdefile.idp]
+
 This file is to be written as a FreeFEM script and defines the coefficients that are used in the PDE.
 All coefficients defined in this script must be scalar-valued, either real numbers or real-valued functions.
 
@@ -174,6 +208,7 @@ All coefficients defined in this script must be scalar-valued, either real numbe
 | rhsDescription | string that will accompany the output of the MsFEM routine |
 
 #### [vffile.idp]
+
 This piece of FreeFEM script defines the bilinear forms to be used for the local and global problems. 
 Any such file must follow the format of [vffile_blank.idp](https://github.com/RBiezemans/MsFEM-in-FreeFEM/blob/master/variational_forms/vffile_blank.idp).
 The bilinear forms are expressed as macros in terms of the macros `adif`, `aadv`, `aadvAdj`, `amass` and `asupg` that are defined in [init.idp]. 
@@ -190,11 +225,133 @@ We refer to the comments in [vffile_blank.idp](https://github.com/RBiezemans/MsF
 
 # MsFEM-lin, parallel
 
+We now indicate what differences arise with respect to the sequential script explained above if one wishes to write an MsFEM routine that can be distributed over multiple processes.
+To this end, we have designed a number of macros that use the[ MPI interface of FreeFEM(https://doc.freefem.org/documentation/parallelization.html)].
+In particular, the `mpiReduce` function is used at multiple occasions.
+
+### Initialization 
+
+The initialization of the parallel MsFEM routine [main_LIN_MPI.edp] takes the following form:
+```
+string FEtype = "multiscale";
+string bcType = "Lin"; 
+// MPI setup
+string nameMPI = "_MPI";
+mpiComm comm(mpiCommWorld,0,0);
+int nbproc = mpiSize(comm); //number of processes in parallel
+int iproc = mpiRank(comm); //current process
+
+include "msfem_blocks/init.idp"
+mpiBarrier(comm); //all processes must wait for the main process to finish some actions (e.g. creating directories)
+
+fespace VH(TH,P1);
+```
+The MPI setup is new.
+It defines the *communication world* `comm` through which the different processes can communicate. 
+In particular, it is passed as an argument to the occurrences of `mpiReduce` in many macros. 
+We also define a variable for the number of processes of total processes (`nbproc`; this contains the same value on each process), and one to indicate the number associated to the current process (`iproc`; thus will thus contain a different value on each different process). 
+`iproc` is used in the [offline stage](#offline-stage-1) to allocate the offline computations to different processes. 
+
+Also note the `mpiBarrier` after including [init.idp] (the same as for [sequential MsFEM](#msfem-lin-sequential)), which indicates that each process should wait until the other processes have completed this task before they proceed.
+This is required because some tasks (e.g. defining the output directories) are executed only once, on the main process, but also needed by the other processes.
+
+The definition of the underlying coarse finite element space is unchanged.
+
 ### Offline stage
 
+Let us now have a look at the offline stage:
+```
+if (offlineMode == "compute") 
+{
+    int countOffline=0; //counter for the number of triangles treated in the offline stage on the current process
+    for(int i=0; i<VH0.ndof; i++) 
+    {
+        if (iproc == i%nbproc) 
+        { // Loop over all coarse mesh elements
+            if (osCoef < osThr) 
+            { // Local problems without oversampling
+                localProblemsLIN(i,countOffline)
+            } 
+            else 
+            { // Local problems with oversampling
+                localProblemsLINOS(i,countOffline)
+            }
+            countOffline++;
+        }
+    }
+    offlineEffectiveTensorsReduceMPI
+    offlineSaveEffectiveTensors
+    mpiBarrier(comm);
+} 
+else if (offlineMode == "load") 
+{
+    offlineLoad
+    mpiBarrier(comm);
+}
+```
+The first difference with [sequential MsFEM](#offline-stage) is the introduction of the variable `countOffline`.
+It counts the number of coarse triangles treated by the current process.
+This is needed to store the computations of the offline stage efficiently (in the variables `storeVc`, `storeVx`, `storeVy` and `storeB` declared in [init.idp], which will be different on each process according to the coarse mesh element treated). 
+Indeed, the macros `localProblemsLIN` and `localProblemsLINOS` now take this new variable as their second argument. 
+The first argument is unchanged 
+`countOffline` is increased by 1 each time an offline stage is completed on a given coarse triangle by the current process.
+It is therefore much smaller than `i`. 
 
+After all numerical correctors, bubble functions and effective coefficients are computed on all coarse mesh elements by the different processes, each process needs to communicate its effective coefficients to the main process.
+This is done through the macro `offlineEffectiveTensorReduceMPI`. 
+Then the effective coefficients can be saved to external files with `offlineSaveEffectiveTensors`, the same as for [sequential MsFEM](#msfem-lin-sequential), which will only require action by the main process.
+
+The `offlineLoad` macro is again used here, which is designed to be compatible with both sequential and parallel MsFEM.
+
+### Online stage
+
+Writing the online stage starts in exactly the same way as for [sequential MsFEM](#online-stage):
+```
+VH uH=0; // Solution in the coarse space
+VH0 uB=0; // Coefficients of the bubble part
+solveGlobalProblem(uH,uB)
+```
+The macro `solveGlobalProblem` will, by construction, only solve the global problem on the main process. 
+This is the only process with knowledge of the effective coefficients of all other processes and therefore the only processes that can solve the global problem.
+
+The post-processing steps (fine-scale reconstruction, error computations) will again be distributed over all available processes that were also used in the offline stage.
+Note that this is unavoidable, since only each process knows the values of the numerical correctors and bubble functions that it has computed. 
+So before we can move on, the output of the global problem has to be sent to the other processes.
+This is done as follows:
+
+```
+mpiBarrier(comm); //only the main process computes the solution, and the others wait
+if (iproc==0) { 
+    for (int i=1; i<nbproc; i++) { 
+        Send(processor(i,comm), uH[]);
+        Send(processor(i,comm), uB[]);
+    }
+}
+if (iproc>0) {
+    Recv(processor(0,comm), uH[]); 
+    Recv(processor(0,comm), uB[]);
+}
+```
+The first `if` statement is executed on the main process and gives the task to send `uH` and `uB` to the other processes (or rather their vector representations `uH[]` and `uB[]`).
+The second `if` statement is executed on the other processes and translates to saying that the information sent by the main process is to be stored in `uH` and `uB` (again, their vector representations in fact).
+
+### Post-processing
+The same post-processing steps as for the [sequential script](#post-processing) can be executed. 
+As explained above, each computation involving the fine-scale solution must be distributed over all processes again. 
+This has been done in the macro `postReconstructionErrorMPI`:
+```
+postReconstructionErrorMPI(uH,uB)
+```
+The arguments are again the output of the global problem, which thanks to the final step of the online stage are the same on all processes. 
+When local computations distributed over all process are to be combined, e.g. to compute the error over the entire domain, the function `mpiReduce` is again invoked inside `postReconstructionErrorMPI` to combine the partial computations of the different processes on the main process.
+
+
+[main_LIN.edp]: https://github.com/RBiezemans/MsFEM-in-FreeFEM/blob/master/main_LIN.edp
+[main_LIN_MPI.edp]: https://github.com/RBiezemans/MsFEM-in-FreeFEM/blob/master/main_LIN_MPI.edp
 [init.idp]: https://github.com/RBiezemans/MsFEM-in-FreeFEM/blob/master/msfem_blocks/init.idp 
 [offline_stage.idp]: https://github.com/RBiezemans/MsFEM-in-FreeFEM/blob/master/msfem_blocks/offline_stage.idp
+[online_stage.idp]: https://github.com/RBiezemans/MsFEM-in-FreeFEM/blob/master/msfem_blocks/online_stage.idp
+[post_processing.idp]: https://github.com/RBiezemans/MsFEM-in-FreeFEM/blob/master/msfem_blocks/post_processing.idp
 [parameters.txt]: https://github.com/RBiezemans/MsFEM-in-FreeFEM/blob/master/parameters.txt 
 [pdefile.idp]: https://github.com/RBiezemans/MsFEM-in-FreeFEM/blob/master/pdefile.idp 
 [vffile.idp]: https://github.com/RBiezemans/MsFEM-in-FreeFEM/blob/master/vffile.idp
