@@ -336,7 +336,7 @@ The first `if` statement is executed on the main process and gives the task to s
 The second `if` statement is executed on the other processes and translates to saying that the information sent by the main process is to be stored in `uH` and `uB` (again, their vector representations in fact).
 
 ### Post-processing
-The same post-processing steps as for the [sequential script](#post-processing) can be executed. 
+The same post-processing steps as for the [sequential script](#post-processing-reconstruction-of-the-multiscale-solution-and-error-computation) can be executed. 
 As explained above, each computation involving the fine-scale solution must be distributed over all processes again. 
 This has been done in the macro `postReconstructionErrorMPI`:
 ```
