@@ -21,11 +21,7 @@ Then we define a string that contains the type of local boundary conditions used
 ```
 string bcType = "Lin";
 ```
-<<<<<<< HEAD
 It will be used to apply the correct type of boundary conditions in the [online stage](#online-stage) and to organize the output files of the MsFEM routine properly.
-=======
-It will be used to apply the correct type of boundary conditions in the [online](#online-stage) stage and to organize the output files of the MsFEM routine properly.
->>>>>>> a54b7a2bdd090e13fbaaf949106d2d481a906c8a
 
 Next some variables and a macro are defined that are required only for compatibility with the MsFEM macros for parallelized scripts (see [below](#msfem-lin-parallel)).
 These are thus always needed for any sequential MsFEM routine:
@@ -352,7 +348,7 @@ This has been done in the macro `postReconstructionErrorMPI`:
 ```
 postReconstructionErrorMPI(uH,uB)
 ```
-The arguments are, as for [sequential MsFEM](#post-processing-reconstruction-of-the-multiscale-solution-and-error-computation) the output of the global problem, which now contain the same values on all processes. 
+The arguments are, as for [sequential MsFEM](#post-processing-reconstruction-of-the-multiscale-solution-and-error-computation) the output of the global problem, which now contain the same values the same on all processes. 
 When local computations distributed over all process are to be combined, e.g. to compute the error over the entire domain, the function `mpiReduce` is again invoked inside `postReconstructionErrorMPI` to combine the partial computations of the different processes on the main process.
 
 
