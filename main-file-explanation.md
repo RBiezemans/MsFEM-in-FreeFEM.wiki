@@ -21,7 +21,7 @@ Then we define a string that contains the type of local boundary conditions used
 ```
 string bcType = "Lin";
 ```
-It will be used to apply the correct type of boundary conditions in the online stage and to organize the output files of the MsFEM routine properly.
+It will be used to apply the correct type of boundary conditions in the [online](#online-stage) stage and to organize the output files of the MsFEM routine properly.
 
 Next some variables and a macro are defined that are required only for compatibility with the MsFEM macros for parallelized scripts (see [below](#msfem-lin-parallel)).
 These are thus always needed for any sequential MsFEM routine:
